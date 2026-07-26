@@ -1,0 +1,336 @@
+---
+title: "Panel de Riesgo y Monitoreo — Precio del WTI"
+format:
+  dashboard:
+    theme: cosmo
+    orientation: rows
+    scrolling: false
+    nav-buttons: []
+    embed-resources: true
+---
+
+```{python}
+#| echo: false
+import pandas as pd
+import numpy as np
+import plotly.graph_objects as go
+import plotly.io as pio
+
+pio.templates.default = "plotly_white"
+pio.renderers.default = "notebook"
+NAVY, SLATE, AMBER, RUST, TEAL = "#1B2A41", "#3E5C76", "#E3963E", "#B33F1E", "#2E7D6B"
+
+df = pd.read_csv("dataset_dashboard_wti.csv", parse_dates=["fecha"])
+df = df.sort_values("fecha").reset_index(drop=True)
+df["anio"] = df["fecha"].dt.year
+df["retorno"] = df["close"].pct_change() * 100
+
+EVENTOS = [
+    ("2022-02-24", "Invasión a Ucrania"),
+    ("2025-06-13", "Conflicto Israel-Irán"),
+    ("2026-02-28", "Cierre Estrecho de Ormuz"),
+]
+
+gpr_actual = df["gpr_index"].iloc[-1]
+precio_actual = df["close"].iloc[-1]
+vol_actual = df["close"].rolling(20).std().iloc[-1]
+corr_gpr = df["close"].corr(df["gpr_index"])
+
+if gpr_actual < 100:
+    nivel_gpr, color_gpr = "Bajo", "success"
+elif gpr_actual < 200:
+    nivel_gpr, color_gpr = "Moderado", "warning"
+else:
+    nivel_gpr, color_gpr = "Alto", "danger"
+
+def agregar_eventos(fig):
+    for fecha, etiqueta in EVENTOS:
+        fig.add_vline(x=pd.Timestamp(fecha), line_width=1, line_dash="dash", line_color="#999")
+        fig.add_annotation(x=pd.Timestamp(fecha), y=1.05, yref="paper", showarrow=False,
+                            text=etiqueta, font=dict(size=10, color="#666"))
+    return fig
+
+def linea_dual(y1, y2, nombre1, nombre2, color1, color2, titulo_y1, titulo_y2, eventos=True):
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=df["fecha"], y=y1, name=nombre1, line=dict(color=color1, width=2), yaxis="y1"))
+    fig.add_trace(go.Scatter(x=df["fecha"], y=y2, name=nombre2, line=dict(color=color2, width=1.6, dash="dot"), yaxis="y2"))
+    if eventos:
+        agregar_eventos(fig)
+    fig.update_layout(
+        margin=dict(l=10, r=10, t=40, b=10), hovermode="x unified",
+        legend=dict(orientation="h", y=1.15),
+        xaxis=dict(rangeslider=dict(visible=True), title=None),
+        yaxis=dict(title=titulo_y1, side="left"),
+        yaxis2=dict(title=titulo_y2, side="right", overlaying="y", showgrid=False),
+    )
+    return fig
+```
+
+# Resumen
+
+## Row {height="24%"}
+
+```{python}
+#| content: valuebox
+#| title: "Precio actual (WTI)"
+#| icon: currency-dollar
+#| color: "light"
+dict(value=f"${precio_actual:,.2f}")
+```
+
+```{python}
+#| content: valuebox
+#| title: "Volatilidad actual (20d)"
+#| icon: activity
+#| color: "light"
+dict(value=f"${vol_actual:,.2f}")
+```
+
+```{python}
+#| content: valuebox
+#| title: "Riesgo geopolítico (GPR)"
+dict(value=nivel_gpr, icon="globe-americas", color=color_gpr)
+```
+
+```{python}
+#| content: valuebox
+#| title: "Correlación precio-GPR"
+#| icon: link-45deg
+#| color: "light"
+dict(value=f"{corr_gpr:.2f}")
+```
+
+## Row {height="76%"}
+
+### Column {width="68%"}
+
+```{python}
+#| title: "Precio WTI — velas diarias"
+fig = go.Figure(go.Candlestick(
+    x=df["fecha"], open=df["open"], high=df["high"], low=df["low"], close=df["close"],
+    increasing_line_color=TEAL, decreasing_line_color=RUST, name="WTI",
+))
+fig = agregar_eventos(fig)
+fig = fig.update_layout(
+    margin=dict(l=10, r=10, t=40, b=10),
+    xaxis=dict(title=None),
+    yaxis=dict(title="USD / barril"), showlegend=False,
+)
+fig.show()
+```
+
+### Column {width="32%"}
+
+```{python}
+#| title: "Nivel de riesgo geopolítico"
+fig = go.Figure(go.Indicator(
+    mode="gauge+number",
+    value=gpr_actual,
+    number={"suffix": "", "font": {"size": 36}},
+    gauge={
+        "axis": {"range": [0, 350], "tickwidth": 1},
+        "bar": {"color": NAVY, "thickness": 0.3},
+        "steps": [
+            {"range": [0, 100], "color": "#DCEEE9"},
+            {"range": [100, 200], "color": "#FBE6CC"},
+            {"range": [200, 350], "color": "#F3D3C9"},
+        ],
+        "threshold": {"line": {"color": RUST, "width": 4}, "thickness": 0.8, "value": gpr_actual},
+    },
+))
+fig = fig.update_layout(margin=dict(l=20, r=20, t=30, b=10), height=280)
+fig.show()
+```
+
+```{python}
+#| title: "Variación acumulada"
+var_pct = (df["close"].iloc[-1] / df["close"].iloc[0] - 1) * 100
+fig = go.Figure(go.Indicator(
+    mode="number+delta",
+    value=df["close"].iloc[-1],
+    delta={"reference": df["close"].iloc[-2], "relative": False, "valueformat": ".2f",
+           "increasing": {"color": TEAL}, "decreasing": {"color": RUST},
+           "position": "bottom"},
+    number={"prefix": "$", "font": {"size": 30}},
+    domain={"x": [0, 1], "y": [0, 1]},
+))
+fig = fig.update_layout(margin=dict(l=20, r=20, t=10, b=10), height=170)
+fig.show()
+```
+
+# Relaciones
+
+## {.tabset}
+
+### Precio vs. GPR
+
+```{python}
+linea_dual(df["close"], df["gpr_index"], "WTI (USD)", "Índice GPR",
+           NAVY, RUST, "USD / barril", "Índice GPR").show()
+```
+
+### Precio vs. Inventarios
+
+```{python}
+linea_dual(df["close"], df["inventarios_crudo"], "WTI (USD)", "Inventarios (miles de barriles)",
+           NAVY, SLATE, "USD / barril", "Miles de barriles", eventos=False).show()
+```
+
+### Precio vs. Índice del dólar
+
+```{python}
+linea_dual(df["close"], df["indice_dolar"], "WTI (USD)", "Índice del dólar",
+           NAVY, TEAL, "USD / barril", "Índice del dólar", eventos=False).show()
+```
+
+### Las 4 series normalizadas
+
+```{python}
+base = df.iloc[0]
+norm = pd.DataFrame({
+    "fecha": df["fecha"],
+    "WTI": df["close"] / base["close"] * 100,
+    "GPR": df["gpr_index"] / base["gpr_index"] * 100,
+    "Inventarios": df["inventarios_crudo"] / base["inventarios_crudo"] * 100,
+    "Índice del dólar": df["indice_dolar"] / base["indice_dolar"] * 100,
+})
+fig = go.Figure()
+colores = {"WTI": NAVY, "GPR": RUST, "Inventarios": SLATE, "Índice del dólar": TEAL}
+for col, color in colores.items():
+    fig = fig.add_trace(go.Scatter(x=norm["fecha"], y=norm[col], name=col, line=dict(color=color, width=1.8)))
+fig = fig.update_layout(
+    margin=dict(l=10, r=10, t=30, b=10), hovermode="x unified",
+    legend=dict(orientation="h", y=1.1),
+    xaxis=dict(rangeslider=dict(visible=True), title=None),
+    yaxis=dict(title="Índice (base 100 = inicio de la serie)"),
+)
+fig.show()
+```
+
+# Correlación
+
+## Row {height="55%"}
+
+### Column {width="50%"}
+
+```{python}
+#| title: "Correlación general"
+corr_vars = df[["close", "inventarios_crudo", "indice_dolar", "gpr_index"]].rename(columns={
+    "close": "Precio WTI", "inventarios_crudo": "Inventarios",
+    "indice_dolar": "Índice dólar", "gpr_index": "GPR",
+})
+corr = corr_vars.corr()
+fig = go.Figure(go.Heatmap(
+    z=corr.values, x=corr.columns.tolist(), y=corr.columns.tolist(),
+    colorscale=[[0, RUST], [0.5, "#FFFFFF"], [1, NAVY]], zmid=0, zmin=-1, zmax=1,
+    text=corr.round(2).values, texttemplate="%{text}", textfont=dict(size=13, color="#333"),
+    hovertemplate="%{y} vs %{x}: %{z:.2f}<extra></extra>",
+    colorbar=dict(title="r"),
+))
+fig = fig.update_layout(margin=dict(l=10, r=10, t=20, b=10), yaxis=dict(autorange="reversed"))
+fig.show()
+```
+
+### Column {width="50%"}
+
+```{python}
+#| title: "Correlación con el precio, por año"
+filas = []
+for anio, g in df.groupby("anio"):
+    if len(g) < 15:
+        continue
+    filas.append({
+        "Año": anio,
+        "Inventarios": g["close"].corr(g["inventarios_crudo"]),
+        "Índice dólar": g["close"].corr(g["indice_dolar"]),
+        "GPR": g["close"].corr(g["gpr_index"]),
+    })
+corr_anio = pd.DataFrame(filas).set_index("Año")
+fig = go.Figure(go.Heatmap(
+    z=corr_anio.values.T, x=[str(a) for a in corr_anio.index], y=corr_anio.columns.tolist(),
+    colorscale=[[0, RUST], [0.5, "#FFFFFF"], [1, NAVY]], zmid=0, zmin=-1, zmax=1,
+    text=corr_anio.values.T.round(2), texttemplate="%{text}", textfont=dict(size=12, color="#333"),
+    hovertemplate="%{y} en %{x}: %{z:.2f}<extra></extra>",
+    colorbar=dict(title="r"),
+))
+fig = fig.update_layout(margin=dict(l=10, r=10, t=20, b=10))
+fig.show()
+```
+
+## Row {height="45%"}
+
+```{python}
+#| title: "GPR vs. precio — dispersión por año"
+fig = go.Figure()
+paleta = [NAVY, SLATE, AMBER, RUST, TEAL, "#8A6BB1"]
+for i, (anio, g) in enumerate(df.groupby("anio")):
+    fig = fig.add_trace(go.Scatter(
+        x=g["gpr_index"], y=g["close"], mode="markers", name=str(anio),
+        marker=dict(color=paleta[i % len(paleta)], size=5, opacity=0.6),
+    ))
+fig = fig.update_layout(
+    margin=dict(l=10, r=10, t=30, b=10),
+    xaxis=dict(title="Índice GPR"), yaxis=dict(title="Precio WTI (USD)"),
+    legend=dict(orientation="h", y=1.12),
+)
+fig.show()
+```
+
+# Volatilidad
+
+## Row {height="55%"}
+
+```{python}
+#| title: "Volatilidad del precio (desv. est. móvil, 20 días)"
+vol = df["close"].rolling(20).std()
+fig = go.Figure(go.Scatter(x=df["fecha"], y=vol, line=dict(color=RUST, width=1.8), fill="tozeroy",
+                            fillcolor="rgba(179,63,30,0.15)"))
+fig = agregar_eventos(fig)
+fig = fig.update_layout(
+    margin=dict(l=10, r=10, t=40, b=10), hovermode="x",
+    xaxis=dict(rangeslider=dict(visible=True), title=None),
+    yaxis=dict(title="Volatilidad (USD)"),
+)
+fig.show()
+```
+
+## Row {height="48%"}
+
+### Column {width="65%"}
+
+```{python}
+#| title: "Distribución de retornos diarios"
+retornos = df["retorno"].dropna()
+fig = go.Figure(go.Histogram(x=retornos, marker_color=SLATE, nbinsx=60, opacity=0.85))
+fig = fig.update_layout(
+    margin=dict(l=10, r=10, t=20, b=10),
+    xaxis=dict(title="Retorno diario (%)"), yaxis=dict(title="Frecuencia"),
+)
+fig.show()
+```
+
+### Column {width="35%"}
+
+```{python}
+#| content: valuebox
+#| title: "Curtosis de retornos"
+#| icon: bar-chart-steps
+#| color: "light"
+dict(value=f"{retornos.kurt():.2f}")
+```
+
+```{python}
+#| content: valuebox
+#| title: "Retorno diario máximo"
+#| icon: arrow-up-right
+#| color: "light"
+dict(value=f"{retornos.max():.1f}%")
+```
+
+```{python}
+#| content: valuebox
+#| title: "Retorno diario mínimo"
+#| icon: arrow-down-right
+#| color: "light"
+dict(value=f"{retornos.min():.1f}%")
+```
